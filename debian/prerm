@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove)
+        if [ -e /usr/share/perl5/PVE/API2/Nodes.pm ]; then
+            pve-ups-patch remove || true
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

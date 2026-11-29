@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure|triggered)
+        # (re-)apply the API and GUI hooks; never fail the package operation over it
+        if [ -e /usr/share/perl5/PVE/API2/Nodes.pm ]; then
+            pve-ups-patch apply || echo "pve-ups: hooking into Proxmox failed, run 'pve-ups-patch apply' manually" >&2
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

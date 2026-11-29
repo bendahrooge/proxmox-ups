@@ -1,0 +1,40 @@
+#!/bin/sh
+# Adds packages to the apt repository in <repo dir> (the gh-pages branch),
+# rebuilds its indexes from every package in the pool and signs them with
+# the default gpg key. Older versions stay in the pool and in the index.
+#
+# usage: update-repo <repo dir> <deb>...
+set -e
+
+[ $# -ge 2 ] || { echo "usage: update-repo <repo dir> <deb>..." >&2; exit 2; }
+
+conf=$(cd "$(dirname "$0")" && pwd)/release.conf
+repo=$1; shift
+dist=trixie
+archs="amd64 arm64"   # pve-ups is Architecture: all, listed under each
+
+mkdir -p "$repo/pool/main"
+for deb in "$@"; do
+    dest="$repo/pool/main/$(basename "$deb")"
+    if [ -e "$dest" ] && ! cmp -s "$deb" "$dest"; then
+        echo "$(basename "$deb") is already published with different contents; bump the version" >&2
+        exit 1
+    fi
+    cp "$deb" "$dest"
+done
+
+cd "$repo"
+for arch in $archs; do
+    dir=dists/$dist/main/binary-$arch
+    mkdir -p "$dir"
+    apt-ftparchive --arch "$arch" packages pool/main > "$dir/Packages"
+    gzip -9nkf "$dir/Packages"
+done
+
+apt-ftparchive -c "$conf" release "dists/$dist" > Release.tmp
+mv Release.tmp "dists/$dist/Release"
+gpg --batch --yes --clearsign -o "dists/$dist/InRelease" "dists/$dist/Release"
+gpg --batch --yes --armor --detach-sign -o "dists/$dist/Release.gpg" "dists/$dist/Release"
+
+gpg --export > pve-ups.gpg
+touch .nojekyll   # serve the files as they are, without Jekyll

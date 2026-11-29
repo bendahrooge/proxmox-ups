@@ -1,0 +1,15 @@
+[Unit]
+Description=Proxmox VE UPS monitoring daemon
+After=network-online.target pve-cluster.service nut-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/pve-upsd
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=pve-ups
+StateDirectory=pve-ups pve-ups/rrd
+
+[Install]
+WantedBy=multi-user.target

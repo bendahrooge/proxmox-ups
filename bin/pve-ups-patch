@@ -1,0 +1,184 @@
+#!/usr/bin/perl
+
+# Hooks pve-ups into Proxmox VE, which has no plugin interface:
+#
+#   api - registers PVE::API2::UPS below /nodes/{node}/ups by adding a small
+#         marked block to PVE/API2/Nodes.pm
+#   gui - loads /pve2/js/pve-ups.js by adding one marked <script> line to the
+#         web interface template
+#
+# Both edits are re-applied by a dpkg trigger whenever pve-manager replaces
+# the files, and 'remove' restores the files byte for byte.
+#
+# The API block is wrapped in eval, so a broken or removed pve-ups can never
+# stop the Proxmox API from loading.
+
+use strict;
+use warnings;
+
+use Digest::MD5;
+use Getopt::Long;
+
+my $api_file = '/usr/share/perl5/PVE/API2/Nodes.pm';
+my $gui_file = '/usr/share/pve-manager/index.html.tpl';
+my $js_file = '/usr/share/pve-manager/js/pve-ups.js';
+my $reload = 1;
+my $do_verify = 1;
+
+GetOptions(
+    'api-file=s' => sub { $api_file = $_[1]; $do_verify = 0 },
+    'gui-file=s' => \$gui_file,
+    'js-file=s' => \$js_file,
+    'no-reload' => sub { $reload = 0 },
+) or exit(2);
+
+my $cmd = shift(@ARGV) // '';
+
+# --- API registration ------------------------------------------------------
+
+my $begin = '# BEGIN pve-ups (added by pve-ups-patch, do not edit)';
+my $end = '# END pve-ups';
+my $block = <<"EOF";
+$begin
+eval {
+    require PVE::API2::UPS;
+    PVE::API2::Nodes::Nodeinfo->register_method({
+        subclass => 'PVE::API2::UPS',
+        path => 'ups',
+    });
+};
+warn "pve-ups: API registration failed - \$@" if \$@;
+$end
+EOF
+
+sub api_strip {
+    my ($text) = @_;
+    # also matches the marker written by earlier versions of this tool
+    $text =~ s/^# BEGIN pve-ups[^\n]*\n.*?^\Q$end\E\n//ms;
+    return $text;
+}
+
+sub api_add {
+    my ($text) = @_;
+    # insert before the final "1;" of the module
+    my $count = ($text =~ s/^(1;\s*)\z/$block$1/m);
+    die "cannot find the end of the module in $api_file, not patching\n" if !$count;
+    return $text;
+}
+
+# Loads the API in a separate process and checks that our path resolves.
+sub api_verify {
+    my $code = 'use PVE::API2; my ($h) = PVE::API2->find_handler("GET", "nodes/x/ups", {});'
+        . ' exit(defined($h) && $h eq "PVE::API2::UPS" ? 0 : 1);';
+    return system('perl', '-e', $code) == 0;
+}
+
+# --- GUI script tag --------------------------------------------------------
+
+my $gui_marker = '<!-- pve-ups -->';
+
+sub gui_strip {
+    my ($text) = @_;
+    $text =~ s/^[^\n]*\Q$gui_marker\E[^\n]*\n//mg;
+    return $text;
+}
+
+sub gui_add {
+    my ($text) = @_;
+    # the version makes browsers fetch a changed file instead of a cached one.
+    # A content hash, because package builds give every file the same mtime.
+    my $ver = substr(Digest::MD5::md5_hex(read_file($js_file)), 0, 12);
+    my $tag = qq{<script type="text/javascript" src="/pve2/js/pve-ups.js?ver=$ver"></script> $gui_marker};
+    # insert right after the line that loads the Proxmox GUI code
+    my $count = ($text =~ s{^([ \t]*)(<script [^\n]*/pve2/js/pvemanagerlib\.js[^\n]*\n)}{$1$2$1$tag\n}m);
+    die "cannot find the pvemanagerlib.js script tag in $gui_file, not patching\n" if !$count;
+    return $text;
+}
+
+# ---------------------------------------------------------------------------
+
+sub read_file {
+    my ($path) = @_;
+    open(my $fh, '<', $path) or die "cannot read $path: $!\n";
+    local $/ = undef;
+    my $text = <$fh>;
+    close($fh);
+    return $text;
+}
+
+sub write_file {
+    my ($path, $text) = @_;
+    my @st = stat($path) or die "cannot stat $path: $!\n";
+    my $tmp = "$path.pve-ups.$$";
+    open(my $fh, '>', $tmp) or die "cannot write $tmp: $!\n";
+    print $fh $text;
+    close($fh) or die "cannot write $tmp: $!\n";
+    chmod($st[2] & 07777, $tmp);
+    chown($st[4], $st[5], $tmp);
+    rename($tmp, $path) or die "cannot rename $tmp to $path: $!\n";
+    return;
+}
+
+sub reload_daemons {
+    return if !$reload;
+    for my $unit (qw(pvedaemon.service pveproxy.service)) {
+        next if system('systemctl', '--quiet', 'is-active', $unit) != 0;
+        system('systemctl', 'reload', $unit) == 0
+            or warn "reloading $unit failed, reload it manually\n";
+    }
+    return;
+}
+
+my @targets = (
+    { name => 'API registration', file => \$api_file, strip => \&api_strip, add => \&api_add,
+      verify => sub { !$do_verify || api_verify() } },
+    { name => 'GUI script', file => \$gui_file, strip => \&gui_strip, add => \&gui_add },
+);
+
+if ($cmd eq 'status') {
+    my $all = 1;
+    for my $t (@targets) {
+        my $file = ${ $t->{file} };
+        my $text = -e $file ? read_file($file) : '';
+        my $applied = $text ne $t->{strip}->($text);
+        print "$t->{name}: " . ($applied ? "applied\n" : "not applied\n");
+        $all = 0 if !$applied;
+    }
+    exit($all ? 0 : 1);
+} elsif ($cmd eq 'apply' || $cmd eq 'remove') {
+    my $failed = 0;
+    for my $t (@targets) {
+        my $file = ${ $t->{file} };
+        eval {
+            my $orig = read_file($file);
+            my $new = $t->{strip}->($orig);
+            $new = $t->{add}->($new) if $cmd eq 'apply';
+            if ($new eq $orig) {
+                print "$t->{name}: " . ($cmd eq 'apply' ? "already applied\n" : "not present\n");
+                # the hook is in place, but a new version of our own module
+                # may still fail to load: say so instead of failing silently
+                die "the hook is applied, but the UPS API does not load. Check with:"
+                    . " perl -e 'use PVE::API2::UPS'\n"
+                    if $cmd eq 'apply' && $t->{verify} && !$t->{verify}->();
+                return;
+            }
+            write_file($file, $new);
+            if ($cmd eq 'apply' && $t->{verify} && !$t->{verify}->()) {
+                write_file($file, $orig);
+                die "the patched file did not load correctly, restored $file\n";
+            }
+            print "$t->{name}: " . ($cmd eq 'apply' ? 'applied to' : 'removed from') . " $file\n";
+        };
+        if (my $err = $@) {
+            warn "$t->{name}: $err";
+            $failed = 1;
+        }
+    }
+    # always reload: on a package upgrade the daemons still hold the old code
+    reload_daemons();
+    exit($failed ? 1 : 0);
+} else {
+    print "usage: pve-ups-patch <apply|remove|status> [--no-reload]\n"
+        . "       [--api-file PATH] [--gui-file PATH] [--js-file PATH]\n";
+    exit(2);
+}

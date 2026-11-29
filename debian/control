@@ -1,0 +1,16 @@
+Source: pve-ups
+Section: admin
+Priority: optional
+Maintainer: Benjamin Dahrooge <bendahrooge@gmail.com>
+Build-Depends: debhelper-compat (= 13), perl
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: pve-ups
+Architecture: all
+Depends: librrds-perl, nut-client, nut-server, ${misc:Depends}, ${perl:Depends}
+Recommends: pve-manager (>= 8.1)
+Description: UPS monitoring for Proxmox VE
+ Monitors uninterruptible power supplies through NUT (Network UPS Tools),
+ records battery history and publishes the current state on every node of a
+ Proxmox VE cluster.

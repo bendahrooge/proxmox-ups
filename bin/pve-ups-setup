@@ -1,0 +1,258 @@
+#!/bin/sh
+# Configures NUT for a USB-connected UPS on this node and registers it in
+# ups.cfg. Run it once per UPS: further UPS devices are added next to the
+# ones already configured. Existing NUT config files are backed up before
+# they are changed.
+#
+# Use --dry-run first to see what it would write.
+
+set -eu
+
+NAME=ups
+DRIVER=usbhid-ups
+LISTEN=127.0.0.1
+DESC="USB UPS"
+NUT_DIR=/etc/nut
+PVE_CFG=/etc/pve/ups.cfg
+FORCE=0
+DRY_RUN=0
+SERIAL=
+VENDORID=
+PRODUCTID=
+
+usage() {
+    cat <<EOF
+usage: pve-ups-setup [options]
+
+  --name NAME       UPS name (default: $NAME)
+  --driver DRIVER   NUT driver (default: $DRIVER, right for APC over USB)
+  --desc TEXT       description (default: "$DESC")
+  --listen ADDR     address upsd listens on (default: $LISTEN).
+                    May be given more than once. In a cluster, give 127.0.0.1
+                    and this node's cluster address: the other nodes read the
+                    UPS through the first non-loopback address.
+                    Defaults to what upsd already listens on.
+  --serial SERIAL   only match the USB device with this serial number
+  --vendorid ID     only match this USB vendor id (4 hex digits)
+  --productid ID    only match this USB product id (4 hex digits)
+                    With more than one USB UPS on a node, give each one
+                    something that tells it apart, usually --serial
+                    ('lsusb -v' or 'nut-scanner -U' show the values).
+  --force           replace an existing entry of the same name, or switch
+                    NUT away from another mode
+  --dry-run         print what would be written, change nothing
+EOF
+}
+
+LISTEN_SET=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --name) NAME=$2; shift 2 ;;
+        --driver) DRIVER=$2; shift 2 ;;
+        --desc) DESC=$2; shift 2 ;;
+        --listen)
+            if [ "$LISTEN_SET" = 0 ]; then LISTEN=$2; LISTEN_SET=1; else LISTEN="$LISTEN $2"; fi
+            shift 2 ;;
+        --serial) SERIAL=$2; shift 2 ;;
+        --vendorid) VENDORID=$2; shift 2 ;;
+        --productid) PRODUCTID=$2; shift 2 ;;
+        --force) FORCE=1; shift ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        --help|-h) usage; exit 0 ;;
+        *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+case "$NAME" in
+    ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*) echo "invalid UPS name '$NAME'" >&2; exit 2 ;;
+esac
+case "$DRIVER" in
+    ''|*[!A-Za-z0-9_-]*) echo "invalid driver '$DRIVER'" >&2; exit 2 ;;
+esac
+case "$DESC" in
+    *'"'*|*'\'*) echo "description must not contain quotes or backslashes" >&2; exit 2 ;;
+esac
+
+case "$SERIAL" in
+    *[!A-Za-z0-9_.-]*) echo "invalid serial '$SERIAL'" >&2; exit 2 ;;
+esac
+for id in "$VENDORID" "$PRODUCTID"; do
+    case "$id" in
+        '') ;;
+        [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) ;;
+        *) echo "invalid USB id '$id', expected 4 hex digits" >&2; exit 2 ;;
+    esac
+done
+
+# keep what upsd already listens on unless told otherwise
+KEEP_UPSD=0
+if [ "$LISTEN_SET" = 0 ]; then
+    EXISTING=$(awk '$1 == "LISTEN" { printf "%s ", $2 }' "$NUT_DIR/upsd.conf" 2>/dev/null || true)
+    if [ -n "$EXISTING" ]; then
+        LISTEN=$EXISTING
+        KEEP_UPSD=1
+    fi
+fi
+
+NUT_CONF="MODE=netserver
+"
+UPS_SECTION="[$NAME]
+    driver = $DRIVER
+    port = auto
+    desc = \"$DESC\"
+"
+[ -n "$SERIAL" ] && UPS_SECTION="${UPS_SECTION}    serial = \"$SERIAL\"
+"
+[ -n "$VENDORID" ] && UPS_SECTION="${UPS_SECTION}    vendorid = $VENDORID
+"
+[ -n "$PRODUCTID" ] && UPS_SECTION="${UPS_SECTION}    productid = $PRODUCTID
+"
+UPSD_CONF=""
+for addr in $LISTEN; do
+    UPSD_CONF="${UPSD_CONF}LISTEN $addr 3493
+"
+done
+# Address the other cluster nodes use to reach this UPS: the first
+# non-loopback listen address, because ups.cfg is shared by all nodes.
+CFG_HOST=127.0.0.1
+for addr in $LISTEN; do
+    case "$addr" in
+        127.*|::1|localhost) ;;
+        *) CFG_HOST=$addr; break ;;
+    esac
+done
+PVE_SECTION="ups: $NAME
+	host $CFG_HOST
+	port 3493
+	upsname $NAME
+	comment $DESC
+"
+
+if [ "$DRY_RUN" = 1 ]; then
+    printf '%s\n%s\n' "--- $NUT_DIR/nut.conf" "$NUT_CONF"
+    printf '%s\n%s\n' "--- added to $NUT_DIR/ups.conf" "$UPS_SECTION"
+    if [ "$KEEP_UPSD" = 1 ]; then
+        printf '%s\n\n' "--- $NUT_DIR/upsd.conf is kept as it is"
+    else
+        printf '%s\n%s\n' "--- $NUT_DIR/upsd.conf" "$UPSD_CONF"
+    fi
+    printf '%s\n%s\n' "--- appended to $PVE_CFG" "$PVE_SECTION"
+    exit 0
+fi
+
+[ "$(id -u)" = 0 ] || { echo "must be run as root" >&2; exit 1; }
+[ -d "$NUT_DIR" ] || { echo "$NUT_DIR not found, is nut-server installed?" >&2; exit 1; }
+
+# Is there already an entry of this name? Other entries are left alone.
+has_section() {
+    awk -v want="[$NAME]" '{ gsub(/^[ \t]+|[ \t]+$/, "") } $0 == want { found = 1 } END { exit !found }' \
+        "$NUT_DIR/ups.conf" 2>/dev/null
+}
+
+if [ "$FORCE" = 0 ]; then
+    if has_section; then
+        echo "$NUT_DIR/ups.conf already defines [$NAME], use --force to replace that entry" >&2
+        exit 1
+    fi
+    if grep -Eqs '^[[:space:]]*MODE[[:space:]]*=[[:space:]]*"?(standalone|netclient)' "$NUT_DIR/nut.conf"; then
+        echo "$NUT_DIR/nut.conf is set up for another NUT mode, use --force to switch it to netserver" >&2
+        exit 1
+    fi
+fi
+
+STAMP=$(date +%Y%m%d-%H%M%S)
+write_conf() {
+    file=$1
+    content=$2
+    if [ -e "$file" ]; then
+        cp -p "$file" "$file.bak-$STAMP"
+        echo "backed up $file to $file.bak-$STAMP"
+    fi
+    printf '%s' "$content" > "$file"
+    chown root:nut "$file" 2>/dev/null || true
+    chmod 640 "$file"
+}
+
+if ! grep -Eqs '^[[:space:]]*MODE[[:space:]]*=[[:space:]]*"?netserver' "$NUT_DIR/nut.conf"; then
+    write_conf "$NUT_DIR/nut.conf" "$NUT_CONF"
+fi
+
+# keep every other entry (and global options), replace only our own
+OTHERS=
+if [ -e "$NUT_DIR/ups.conf" ]; then
+    OTHERS=$(awk -v want="[$NAME]" '
+        { line = $0; gsub(/^[ \t]+|[ \t]+$/, "", line) }
+        line == want { skip = 1; next }
+        line ~ /^\[/ { skip = 0 }
+        !skip { print }
+    ' "$NUT_DIR/ups.conf")
+fi
+if [ -n "$OTHERS" ]; then
+    write_conf "$NUT_DIR/ups.conf" "$OTHERS
+
+$UPS_SECTION"
+else
+    write_conf "$NUT_DIR/ups.conf" "$UPS_SECTION"
+fi
+
+[ "$KEEP_UPSD" = 1 ] || write_conf "$NUT_DIR/upsd.conf" "$UPSD_CONF"
+
+# A UPS that was plugged in before NUT was installed still has root-only
+# device permissions; re-run the udev rules NUT ships so the driver can open it.
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+    udevadm trigger --subsystem-match=usb --action=change || true
+    udevadm settle || true
+fi
+
+# NUT 2.8 creates one nut-driver@NAME unit per ups.conf section
+if command -v upsdrvsvcctl >/dev/null 2>&1; then
+    upsdrvsvcctl resync >/dev/null || true
+    systemctl daemon-reload
+    systemctl reset-failed "nut-driver@$NAME.service" 2>/dev/null || true
+    systemctl restart "nut-driver@$NAME.service" || true
+else
+    upsdrvctl start || true
+fi
+systemctl enable nut-server.service >/dev/null 2>&1 || true
+systemctl restart nut-server.service
+
+if [ -d "$(dirname "$PVE_CFG")" ]; then
+    if grep -qs "^ups:[[:space:]]*$NAME[[:space:]]*\$" "$PVE_CFG"; then
+        echo "$PVE_CFG already has an entry for '$NAME', leaving it unchanged"
+        CUR_HOST=$(awk -v id="$NAME" '
+            /^ups:/ { inside = ($2 == id) }
+            inside && $1 == "host" { print $2; exit }
+        ' "$PVE_CFG")
+        if [ "$CUR_HOST" != "$CFG_HOST" ]; then
+            echo "(it points at '${CUR_HOST:-127.0.0.1}'; other nodes reach this UPS at '$CFG_HOST')"
+        fi
+    else
+        [ -s "$PVE_CFG" ] && printf '\n' >> "$PVE_CFG"
+        printf '%s' "$PVE_SECTION" >> "$PVE_CFG"
+        echo "added '$NAME' to $PVE_CFG"
+    fi
+else
+    echo "$(dirname "$PVE_CFG") not found, add this to your ups.cfg yourself:"
+    printf '%s' "$PVE_SECTION"
+fi
+
+echo
+echo "Waiting for the UPS driver..."
+STATUS=
+tries=0
+while [ $tries -lt 15 ]; do
+    STATUS=$(upsc "$NAME@127.0.0.1" ups.status 2>/dev/null) && [ -n "$STATUS" ] && break
+    STATUS=
+    tries=$((tries + 1))
+    sleep 2
+done
+if [ -n "$STATUS" ]; then
+    echo "NUT can read the UPS (status: $STATUS)."
+    echo "Run 'pve-ups status' in a few seconds."
+else
+    echo "NUT could not read the UPS yet." >&2
+    echo "Check the cable, then 'journalctl -u nut-driver@$NAME -u nut-server'." >&2
+    echo "Replugging the USB cable can help after a fresh NUT install." >&2
+    exit 1
+fi

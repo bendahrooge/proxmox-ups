@@ -1,0 +1,36 @@
+#!/usr/bin/perl
+
+use strict;
+use warnings;
+
+use Getopt::Long;
+
+use PVE::UPS::Daemon;
+
+my %opt;
+GetOptions(
+    'config=s' => \$opt{config_path},
+    'cache=s' => \$opt{cache_path},
+    'state=s' => \$opt{state_path},
+    'rrd-dir=s' => \$opt{rrd_dir},
+    'interval=i' => \$opt{interval},
+    'no-rrd' => sub { $opt{rrd} = 0 },
+    'help' => sub {
+        print "usage: pve-upsd [--config FILE] [--cache FILE] [--state FILE]\n"
+            . "                [--rrd-dir DIR] [--interval SECONDS] [--no-rrd]\n";
+        exit(0);
+    },
+) or exit(2);
+
+delete $opt{$_} for grep { !defined($opt{$_}) } keys %opt;
+
+# a config given on the command line is a plain file, not on pmxcfs
+$opt{config_marker} = undef if defined($opt{config_path});
+
+die "interval must be at least 1 second\n" if defined($opt{interval}) && $opt{interval} < 1;
+
+$| = 1;
+
+PVE::UPS::Daemon->new(%opt)->run();
+
+exit(0);

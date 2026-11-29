@@ -1,0 +1,113 @@
+#!/usr/bin/perl
+
+use strict;
+use warnings;
+
+use Getopt::Long;
+use JSON::PP;
+
+use PVE::UPS::NUTClient;
+
+my $state_path = '/run/pve-ups/status.json';
+my $json = 0;
+
+sub usage {
+    print <<"EOF";
+usage: pve-ups <command> [options]
+
+  status [--json]        show the state of all configured UPS devices
+  vars <id>              show all raw NUT variables of one UPS
+  scan [host] [port]     list the UPS devices a NUT server offers
+
+options:
+  --state FILE           status file written by pve-upsd
+                         (default $state_path)
+EOF
+    return;
+}
+
+GetOptions(
+    'json' => \$json,
+    'state=s' => \$state_path,
+    'help' => sub { usage(); exit(0) },
+) or exit(2);
+
+my $cmd = shift(@ARGV) // 'status';
+
+sub read_state {
+    open(my $fh, '<', $state_path)
+        or die "cannot read $state_path ($!), is pve-upsd running?\n";
+    local $/ = undef;
+    my $raw = <$fh>;
+    close($fh);
+    return decode_json($raw);
+}
+
+sub fmt_runtime {
+    my ($sec) = @_;
+    return '-' if !defined($sec);
+    return sprintf('%dm%02ds', int($sec / 60), $sec % 60);
+}
+
+sub val {
+    my ($value, $unit) = @_;
+    return defined($value) ? "$value$unit" : '-';
+}
+
+if ($cmd eq 'status') {
+    my $state = read_state();
+    if ($json) {
+        print JSON::PP->new->canonical->pretty->encode($state);
+        exit(0);
+    }
+
+    my $ups = $state->{ups};
+    if (!%$ups) {
+        print "no UPS configured\n";
+        exit(0);
+    }
+
+    my $age = time() - $state->{updated};
+    print "warning: status is ${age}s old, is pve-upsd running?\n" if $age > 120;
+
+    my $fmt = "%-16s %-14s %7s %9s %6s %8s  %s\n";
+    printf $fmt, 'UPS', 'STATUS', 'CHARGE', 'RUNTIME', 'LOAD', 'INPUT', 'MODEL';
+    for my $id (sort keys %$ups) {
+        my $e = $ups->{$id};
+        if (!$e->{ok}) {
+            printf "%-16s %-14s %s\n", $id, 'ERROR', $e->{error} // '';
+            next;
+        }
+        my $m = $e->{metrics};
+        printf $fmt, $id, $e->{status},
+            val($m->{charge}, '%'), fmt_runtime($m->{runtime}),
+            val($m->{load}, '%'), val($m->{input_voltage}, 'V'),
+            $e->{info}->{model} // '';
+    }
+} elsif ($cmd eq 'vars') {
+    my $id = shift(@ARGV) // die "usage: pve-ups vars <id>\n";
+    my $e = read_state()->{ups}->{$id} or die "no such UPS '$id'\n";
+    die "UPS '$id': $e->{error}\n" if !$e->{ok};
+    if ($json) {
+        print JSON::PP->new->canonical->pretty->encode($e->{vars});
+    } else {
+        print "$_: $e->{vars}->{$_}\n" for sort keys %{ $e->{vars} };
+    }
+} elsif ($cmd eq 'scan') {
+    my $host = shift(@ARGV) // '127.0.0.1';
+    my $port = shift(@ARGV) // 3493;
+    my $client = PVE::UPS::NUTClient->new(host => $host, port => $port);
+    my $list = $client->list_ups();
+    $client->close();
+    if ($json) {
+        print JSON::PP->new->canonical->pretty->encode($list);
+    } else {
+        print "no UPS found on $host:$port\n" if !%$list;
+        print "$_: $list->{$_}\n" for sort keys %$list;
+    }
+} else {
+    usage();
+    exit(2);
+}
+
+exit(0);

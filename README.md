@@ -1,0 +1,82 @@
+# pve-ups
+
+UPS monitoring for Proxmox VE. It uses [NUT](https://networkupstools.org/),
+so it works with any UPS that NUT supports.
+
+![The UPS panel in the node view of the Proxmox VE web interface](docs/ups-panel.png)
+
+## Features
+
+- A **UPS** tab on each node showing live status and history graphs
+- Alerts through the Proxmox notification system (on battery, power back,
+  low battery and more)
+- Optional automatic shutdown of nodes when the battery runs low
+- Several UPS devices, managed from the web interface
+
+## Install
+
+Run on **every** node in the cluster:
+
+```bash
+curl -fsSL https://bendahrooge.github.io/proxmox-ups/pve-ups.gpg -o /usr/share/keyrings/pve-ups.gpg
+```
+
+```bash
+cat > /etc/apt/sources.list.d/pve-ups.sources <<'EOF'
+Types: deb
+URIs: https://bendahrooge.github.io/proxmox-ups
+Suites: trixie
+Components: main
+Signed-By: /usr/share/keyrings/pve-ups.gpg
+EOF
+```
+
+```bash
+apt update && apt install pve-ups
+```
+
+Updates arrive with the normal `apt full-upgrade`.
+
+## Set up a UPS
+
+1. Plug the UPS into a node by USB.
+2. In the web interface, open that node, then **UPS** → **Manage UPS** →
+   **Add USB UPS**.
+3. Pick the node and the device, give it a name, and choose which nodes it
+   powers.
+
+Every node in the cluster can now see the UPS. A UPS already served by a
+NUT server (for example one with a network card) is added with
+**Add network UPS** instead.
+
+## Automatic shutdown
+
+Open **UPS** → **Settings**. There are three modes:
+
+- **Disabled** (default): nothing happens.
+- **Dry run**: logs and notifies when it *would* shut down.
+- **Enabled**: while the UPS is on battery, shuts down the nodes it powers
+  once runtime or charge drops below your limit, the time on battery passes
+  it, or the UPS reports a low battery.
+
+Try dry run first.
+
+## Command line
+
+```bash
+pve-ups status
+```
+
+## Development
+
+```bash
+make test
+```
+
+```bash
+make deb
+```
+
+## License
+
+AGPL-3.0, like Proxmox VE. See [LICENSE](LICENSE).

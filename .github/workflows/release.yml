@@ -1,0 +1,119 @@
+# Builds the package for a version tag, attaches it to a GitHub release and
+# adds it to the signed apt repository on the gh-pages branch.
+#
+# Release: add a debian/changelog entry, commit, then push a matching tag:
+#   git tag v0.1.1 && git push origin v0.1.1
+#
+# Needs the repository secret APT_GPG_PRIVATE_KEY: an armored private key
+# without a passphrase, used only to sign the apt repository.
+
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+# one publish at a time, so two tags never race on gh-pages
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential debhelper dpkg-dev perl git ca-certificates
+
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches debian/changelog
+        run: |
+          version=$(dpkg-parsechangelog -S Version)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match debian/changelog version $version"
+            exit 1
+          fi
+
+      - name: Test
+        run: make test
+
+      - name: Build package
+        run: |
+          make deb
+          mkdir dist
+          mv ../pve-ups_*.deb dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # a re-run finds the release already made and replaces the file
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.deb --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.deb --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+
+      - name: Install apt-ftparchive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils
+
+      - name: Import signing key
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "::error::the APT_GPG_PRIVATE_KEY secret is not set"
+            exit 1
+          fi
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+
+      - name: Check out gh-pages
+        run: |
+          if git fetch --depth 1 origin gh-pages; then
+            git worktree add -B gh-pages site FETCH_HEAD
+          else
+            # first release: start the branch with no history
+            git worktree add --detach site
+            git -C site checkout --orphan gh-pages
+            git -C site rm -rf --quiet .
+          fi
+
+      - name: Add the package to the apt repository
+        run: packaging/apt/update-repo site dist/*.deb
+
+      - name: Push gh-pages
+        working-directory: site
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit --quiet -m "Add pve-ups $GITHUB_REF_NAME"
+          git push origin gh-pages
