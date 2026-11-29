@@ -1,0 +1,20 @@
+Package: pve-ups
+Architecture: all
+Version: 0.1.0
+Priority: optional
+Section: admin
+Maintainer: Benjamin Dahrooge <bendahrooge@gmail.com>
+Installed-Size: 159
+Depends: librrds-perl, nut-client, nut-server, perl:any
+Recommends: pve-manager (>= 8.1)
+Filename: pool/main/pve-ups_0.1.0_all.deb
+Size: 31496
+MD5sum: 3b2a1703bd6959f014671d1302661769
+SHA1: 72c4a806ab242d3f2a056f9ae08a0d602335780a
+SHA256: 54a0fef11e4bb39037da1a539edcb95ec7d52c3a491d2f5d2553a9446270a326
+SHA512: 86c36f7f72a61fc848e962bf28a59aa6e330ece63d4da132b09e36727ddedc52c2ced40e57bc85abea857822d255e2cffe8cd718fb4ee44d2b980dcd2781baa2
+Description: UPS monitoring for Proxmox VE
+ Monitors uninterruptible power supplies through NUT (Network UPS Tools),
+ records battery history and publishes the current state on every node of a
+ Proxmox VE cluster.
+
