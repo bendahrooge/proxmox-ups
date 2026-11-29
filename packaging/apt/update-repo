@@ -1,17 +1,29 @@
 #!/bin/sh
 # Adds packages to the apt repository in <repo dir> (the gh-pages branch),
-# rebuilds its indexes from every package in the pool and signs them with
-# the default gpg key. Older versions stay in the pool and in the index.
+# rebuilds its indexes from every package in the pool and signs them.
+# Older versions stay in the pool and in the index. With no packages it
+# only rebuilds and re-signs, which also sets up an empty repository.
 #
-# usage: update-repo <repo dir> <deb>...
+# Signs with the key whose fingerprint is in signing-key (next to this
+# script) and publishes only that key as pve-ups.gpg, so other keys in the
+# keyring are never used or exported.
+#
+# usage: update-repo <repo dir> [<deb>...]
 set -e
 
-[ $# -ge 2 ] || { echo "usage: update-repo <repo dir> <deb>..." >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: update-repo <repo dir> [<deb>...]" >&2; exit 2; }
 
-conf=$(cd "$(dirname "$0")" && pwd)/release.conf
+here=$(cd "$(dirname "$0")" && pwd)
+conf=$here/release.conf
+key=$(tr -d ' \n' < "$here/signing-key")
 repo=$1; shift
 dist=trixie
 archs="amd64 arm64"   # pve-ups is Architecture: all, listed under each
+
+if ! gpg --batch --list-secret-keys "$key" >/dev/null 2>&1; then
+    echo "the signing key $key is not in the gpg keyring" >&2
+    exit 1
+fi
 
 mkdir -p "$repo/pool/main"
 for deb in "$@"; do
@@ -33,8 +45,9 @@ done
 
 apt-ftparchive -c "$conf" release "dists/$dist" > Release.tmp
 mv Release.tmp "dists/$dist/Release"
-gpg --batch --yes --clearsign -o "dists/$dist/InRelease" "dists/$dist/Release"
-gpg --batch --yes --armor --detach-sign -o "dists/$dist/Release.gpg" "dists/$dist/Release"
+# the trailing ! makes gpg use exactly this key, not a subkey it picks
+gpg --batch --yes --local-user "$key!" --clearsign -o "dists/$dist/InRelease" "dists/$dist/Release"
+gpg --batch --yes --local-user "$key!" --armor --detach-sign -o "dists/$dist/Release.gpg" "dists/$dist/Release"
 
-gpg --export > pve-ups.gpg
+gpg --batch --export "$key" > pve-ups.gpg
 touch .nojekyll   # serve the files as they are, without Jekyll
