@@ -15,7 +15,19 @@ so it works with any UPS that NUT supports.
 
 ## Install
 
-Run on **every** node in the cluster:
+Run this as root on **every** node in the cluster (in the node's **Shell**
+in the web interface, or over SSH):
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/bendahrooge/proxmox-ups/main/install.sh)"
+```
+
+It adds the signed pve-ups apt repository and installs the package. Running
+it again is safe. Needs Proxmox VE 9 (Debian 13 trixie).
+
+### Manual install
+
+The same steps by hand:
 
 ```bash
 curl -fsSL https://bendahrooge.github.io/proxmox-ups/pve-ups.gpg -o /usr/share/keyrings/pve-ups.gpg
