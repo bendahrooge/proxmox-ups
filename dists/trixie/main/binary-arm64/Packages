@@ -18,3 +18,23 @@ Description: UPS monitoring for Proxmox VE
  records battery history and publishes the current state on every node of a
  Proxmox VE cluster.
 
+Package: pve-ups
+Architecture: all
+Version: 0.2.0
+Priority: optional
+Section: admin
+Maintainer: Benjamin Dahrooge <bendahrooge@gmail.com>
+Installed-Size: 174
+Depends: librrds-perl, nut-client, nut-server, perl:any
+Recommends: pve-manager (>= 9.0)
+Filename: pool/main/pve-ups_0.2.0_all.deb
+Size: 34212
+MD5sum: e7db3259b1f29d87f63060106ce1dc16
+SHA1: 071230b4b51e4fab5c0b6c72e7f0be0292d9afa0
+SHA256: 8a48f16b1822d9a1ad9d07ea8b9091fa837a7240da6071b10f63074f80a7c438
+SHA512: 7b019eecc6143749f2f6f4cfee7fcfd3b02a6ee1845db02493d5c82ac8b0108fef12be78edca0bbe2172a2d84698d50eb6f966d192650f44384bfeda5330aabf
+Description: UPS monitoring for Proxmox VE
+ Monitors uninterruptible power supplies through NUT (Network UPS Tools),
+ records battery history and publishes the current state on every node of a
+ Proxmox VE cluster.
+
