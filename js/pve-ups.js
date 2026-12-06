@@ -55,10 +55,16 @@ Ext.define('PVE.node.UPSStatus', {
 
     title: gettext('Status'),
     bodyPadding: '15 5 10 5',
-    layout: 'column',
+    // a table, like the Proxmox node summary: floated columns that add up to
+    // exactly 100% wrap onto separate rows at fractional zoom levels
+    layout: {
+        type: 'table',
+        columns: 2,
+        tableAttrs: { style: { width: '100%', 'table-layout': 'fixed' } },
+        tdAttrs: { style: { 'vertical-align': 'top' } },
+    },
     defaults: {
         xtype: 'pmxInfoWidget',
-        columnWidth: 0.5,
         padding: '0 10 10 10',
         printBar: false,
     },
@@ -97,7 +103,7 @@ Ext.define('PVE.node.UPSStatus', {
             itemId: 'policy',
             title: gettext('Automatic shutdown'),
             iconCls: 'fa fa-fw fa-power-off',
-            columnWidth: 1,
+            colspan: 2,
         },
     ],
 
@@ -1047,7 +1053,8 @@ Ext.define('PVE.node.UPSEvents', {
 
     title: gettext('Events'),
     emptyText: gettext('No events recorded yet.'),
-    height: 300,
+    // grows with the rows, then scrolls
+    maxHeight: 300,
     disableSelection: true,
     viewConfig: { enableTextSelection: true },
 
