@@ -1,3 +1,11 @@
+pve-ups (0.2.0) unstable; urgency=medium
+
+  * Add a UPS event list: power loss and restore, low battery, low or high
+    input voltage, overload, communication loss and shutdowns.
+  * Fix the status panel layout at fractional zoom levels.
+
+ -- Benjamin Dahrooge <bendahrooge@gmail.com>  Sun, 06 Dec 2026 12:00:00 +0000
+ 
 pve-ups (0.1.0) unstable; urgency=medium
 
   * Initial package: NUT client, monitoring daemon, history, CLI.
