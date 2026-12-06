@@ -38,6 +38,8 @@ my $flag_map = {
     FSD => 'forced_shutdown',
     OVER => 'overload',
     BYPASS => 'bypass',
+    BOOST => 'boost',    # input voltage low, the UPS raises it
+    TRIM => 'trim',      # input voltage high, the UPS lowers it
 };
 
 sub normalize {

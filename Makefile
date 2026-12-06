@@ -15,6 +15,7 @@ PERL_MODULES=\
 	PVE/UPS/Shutdown.pm \
 	PVE/UPS/Cluster.pm \
 	PVE/UPS/Notify.pm \
+	PVE/UPS/EventLog.pm \
 	PVE/UPS/USB.pm \
 	PVE/API2/UPS.pm
 

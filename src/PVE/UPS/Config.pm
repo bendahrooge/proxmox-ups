@@ -25,7 +25,9 @@ use warnings;
 my $id_re = qr/[A-Za-z][A-Za-z0-9_-]*/;
 my $node_re = qr/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/;
 
-our @EVENTS = qw(onbatt online lowbatt replbatt commlost commok shutdown);
+# notification switches; 'voltage' covers lowvolt, highvolt and voltok,
+# 'overload' covers overload and overloadok
+our @EVENTS = qw(onbatt online lowbatt replbatt voltage overload commlost commok shutdown);
 our @SHUTDOWN_MODES = qw(disabled dry-run enabled);
 
 sub _int_range {

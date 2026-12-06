@@ -7,6 +7,7 @@ use Test::More;
 
 use MockUpsd;
 use PVE::UPS::Daemon;
+use PVE::UPS::EventLog;
 
 my $dir = tempdir(CLEANUP => 1);
 
@@ -44,6 +45,7 @@ my $daemon = PVE::UPS::Daemon->new(
     cache_path => "$dir/cache",
     state_path => "$dir/status.json",
     rrd => 0,
+    event_log => "$dir/events.log",
     timeout => 2,
     members_path => "$dir/none",
     notifier => sub { },
@@ -100,6 +102,34 @@ $mock = start_mock('OL CHRG');
 put("$dir/ups.cfg", "ups: main\n\tport " . $mock->port() . "\n\tupsname apc\n");
 $daemon->poll_once();
 is_deeply(\@events, ['main:commok'], 'commok event');
+
+# input voltage drops, the UPS boosts
+@events = ();
+$mock->stop();
+$mock = start_mock('OL BOOST');
+put("$dir/ups.cfg", "ups: main\n\tport " . $mock->port() . "\n\tupsname apc\n");
+$daemon->poll_once();
+is_deeply(\@events, ['main:lowvolt'], 'lowvolt event');
+
+@events = ();
+$mock->stop();
+$mock = start_mock('OL OVER');
+put("$dir/ups.cfg", "ups: main\n\tport " . $mock->port() . "\n\tupsname apc\n");
+$daemon->poll_once();
+is_deeply(\@events, ['main:voltok', 'main:overload'], 'voltok and overload events');
+
+@events = ();
+$mock->stop();
+$mock = start_mock('OL');
+put("$dir/ups.cfg", "ups: main\n\tport " . $mock->port() . "\n\tupsname apc\n");
+$daemon->poll_once();
+is_deeply(\@events, ['main:overloadok'], 'overloadok event');
+
+is_deeply(
+    [map { $_->{event} } reverse @{ PVE::UPS::EventLog::list("$dir/events.log") }],
+    [qw(onbatt lowbatt commlost commok lowvolt voltok overload overloadok)],
+    'events are logged in order',
+);
 
 # broken config keeps the previous one
 put("$dir/ups.cfg", "garbage\n");

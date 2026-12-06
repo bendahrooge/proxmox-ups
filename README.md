@@ -1,4 +1,4 @@
-# pve-ups
+# proxmox-ups
 
 UPS monitoring for Proxmox VE. It uses [NUT](https://networkupstools.org/),
 so it works with any UPS that NUT supports.
@@ -8,6 +8,8 @@ so it works with any UPS that NUT supports.
 ## Features
 
 - A **UPS** tab on each node showing live status and history graphs
+- An event list of what happened to each UPS (power loss, power back, low
+  battery, low or high input voltage, overload, lost communication, shutdowns)
 - Alerts through the Proxmox notification system (on battery, power back,
   low battery and more)
 - Optional automatic shutdown of nodes when the battery runs low
@@ -78,6 +80,43 @@ Try dry run first.
 ```bash
 pve-ups status
 ```
+
+```bash
+pve-ups events
+```
+
+## Uninstall
+
+On each node:
+
+```bash
+apt remove pve-ups
+```
+
+This removes the UPS tab and API from the web interface and restores the
+Proxmox files pve-ups changed. Reload the browser tab afterwards.
+
+It leaves these in place, so reinstalling picks up where you left off:
+
+- `/etc/pve/ups.cfg`: the UPS list and settings, shared by the cluster
+- `/var/lib/pve-ups`: the history graphs, the event list and a local copy of
+  the settings
+- `/etc/nut`: the NUT configuration, and the `.bak-*` copies made when a
+  USB UPS was added. NUT itself stays installed and keeps serving the UPS.
+
+To remove the settings and history too:
+
+```bash
+rm -rf /var/lib/pve-ups
+```
+
+```bash
+rm -f /etc/pve/ups.cfg
+```
+
+The second command is needed only once per cluster. To stop NUT as well,
+`apt remove nut-server nut-client`, or restore your own NUT files from the
+`.bak-*` copies in `/etc/nut`.
 
 ## Development
 

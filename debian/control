@@ -9,7 +9,7 @@ Rules-Requires-Root: no
 Package: pve-ups
 Architecture: all
 Depends: librrds-perl, nut-client, nut-server, ${misc:Depends}, ${perl:Depends}
-Recommends: pve-manager (>= 8.1)
+Recommends: pve-manager (>= 9.0)
 Description: UPS monitoring for Proxmox VE
  Monitors uninterruptible power supplies through NUT (Network UPS Tools),
  records battery history and publishes the current state on every node of a

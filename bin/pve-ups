@@ -6,9 +6,12 @@ use warnings;
 use Getopt::Long;
 use JSON::PP;
 
+use PVE::UPS::EventLog;
 use PVE::UPS::NUTClient;
 
 my $state_path = '/run/pve-ups/status.json';
+my $event_log = '/var/lib/pve-ups/events.log';
+my $limit = 50;
 my $json = 0;
 
 sub usage {
@@ -18,10 +21,14 @@ usage: pve-ups <command> [options]
   status [--json]        show the state of all configured UPS devices
   vars <id>              show all raw NUT variables of one UPS
   scan [host] [port]     list the UPS devices a NUT server offers
+  events [id] [--limit N] [--json]
+                         show the most recent UPS events, newest first
 
 options:
   --state FILE           status file written by pve-upsd
                          (default $state_path)
+  --events FILE          event log written by pve-upsd
+                         (default $event_log)
 EOF
     return;
 }
@@ -29,6 +36,8 @@ EOF
 GetOptions(
     'json' => \$json,
     'state=s' => \$state_path,
+    'events=s' => \$event_log,
+    'limit=i' => \$limit,
     'help' => sub { usage(); exit(0) },
 ) or exit(2);
 
@@ -104,6 +113,22 @@ if ($cmd eq 'status') {
     } else {
         print "no UPS found on $host:$port\n" if !%$list;
         print "$_: $list->{$_}\n" for sort keys %$list;
+    }
+} elsif ($cmd eq 'events') {
+    my $id = shift(@ARGV);
+    my $list = PVE::UPS::EventLog::list($event_log, ups => $id, limit => $limit);
+    if ($json) {
+        print JSON::PP->new->canonical->pretty->encode($list);
+    } else {
+        print "no events recorded\n" if !@$list;
+        for my $rec (@$list) {
+            my @t = localtime($rec->{time});
+            my $msg = $rec->{message};
+            $msg .= " ($rec->{details})" if defined($rec->{details});
+            printf "%04d-%02d-%02d %02d:%02d:%02d  %-16s %-7s  %s\n",
+                $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0], $rec->{ups},
+                uc($rec->{severity}), $msg;
+        }
     }
 } else {
     usage();

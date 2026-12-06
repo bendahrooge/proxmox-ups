@@ -159,6 +159,7 @@ sub new_daemon {
         state_path => "$dir/status.json",
         members_path => "$dir/members",
         rrd => 0,
+        event_log => undef,
         timeout => 2,
         notifier => sub { push @sent, $_[0]; die "mail is down\n" if $p{notify_fails}; },
         shutdown_cmd => sub { $poweroffs++ },

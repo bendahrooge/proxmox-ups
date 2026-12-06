@@ -11,6 +11,7 @@ use JSON::PP;
 
 use PVE::UPS::Cluster;
 use PVE::UPS::Config;
+use PVE::UPS::EventLog;
 use PVE::UPS::NUTClient;
 use PVE::UPS::Notify;
 use PVE::UPS::RRD;
@@ -29,6 +30,8 @@ sub new {
         cache_path => $param{cache_path} // '/var/lib/pve-ups/ups.cfg.cache',
         state_path => $param{state_path} // '/run/pve-ups/status.json',
         rrd_dir => $param{rrd_dir} // '/var/lib/pve-ups/rrd',
+        # undef turns the event log off
+        event_log => exists $param{event_log} ? $param{event_log} : '/var/lib/pve-ups/events.log',
         members_path => $param{members_path} // '/etc/pve/.members',
         interval => $param{interval} // 15,
         timeout => $param{timeout} // 5,
@@ -111,8 +114,14 @@ sub _notify_wanted {
     my $settings = $self->{cfg}->{settings};
     return 0 if !$settings->{notify};
 
-    # the dry-run variant follows the 'shutdown' switch
-    my $name = $type eq 'shutdown-dryrun' ? 'shutdown' : $type;
+    # some events share one switch
+    my $name = {
+        'shutdown-dryrun' => 'shutdown',
+        lowvolt => 'voltage',
+        highvolt => 'voltage',
+        voltok => 'voltage',
+        overloadok => 'overload',
+    }->{$type} // $type;
     return scalar(grep { $_ eq $name } split(/,/, $settings->{'notify-events'})) ? 1 : 0;
 }
 
@@ -136,6 +145,11 @@ sub event {
         online => 'back on mains power',
         lowbatt => 'battery is low',
         replbatt => 'battery needs replacement',
+        lowvolt => 'input voltage low, boosting: ' . ($entry->{metrics}->{input_voltage} // '?') . ' V',
+        highvolt => 'input voltage high, trimming: ' . ($entry->{metrics}->{input_voltage} // '?') . ' V',
+        voltok => 'input voltage back to normal',
+        overload => 'overloaded',
+        overloadok => 'no longer overloaded',
         commlost => 'communication lost: ' . ($entry->{error} // 'unknown error'),
         commok => 'communication restored',
         shutdown => 'shutting down this node: ' . ($extra->{reason} // ''),
@@ -144,6 +158,7 @@ sub event {
 
     $self->log_msg("UPS '$id': $text");
     $self->{on_event}->($id, $type, $entry) if $self->{on_event};
+    $self->_log_event($id, $type, $entry, $extra);
 
     return if !$self->_notify_wanted($type);
 
@@ -153,6 +168,23 @@ sub event {
     return if !$own && !PVE::UPS::Cluster::is_reporter($entry->{host}, $self->{members});
 
     $self->notify($id, $type, $entry, $extra);
+
+    return;
+}
+
+sub _log_event {
+    my ($self, $id, $type, $entry, $extra) = @_;
+
+    my $path = $self->{event_log} or return;
+    eval { PVE::UPS::EventLog::append($path, PVE::UPS::EventLog::record($id, $type, $entry, $extra)) };
+    if (my $err = $@) {
+        chomp $err;
+        $self->log_msg("writing the event log failed: $err")
+            if ($self->{last_eventlog_error} // '') ne $err;
+        $self->{last_eventlog_error} = $err;
+    } else {
+        delete $self->{last_eventlog_error};
+    }
 
     return;
 }
@@ -168,6 +200,9 @@ sub _detect_events {
         $self->event($id, 'commlost', $entry) if !$entry->{ok};
         $self->event($id, 'onbatt', $entry) if $entry->{on_battery};
         $self->event($id, 'lowbatt', $entry) if $entry->{low_battery};
+        $self->event($id, 'lowvolt', $entry) if $entry->{boost};
+        $self->event($id, 'highvolt', $entry) if $entry->{trim};
+        $self->event($id, 'overload', $entry) if $entry->{overload};
         return;
     }
 
@@ -184,6 +219,15 @@ sub _detect_events {
         if $prev->{on_battery} && !$entry->{on_battery};
     $self->event($id, 'lowbatt', $entry) if $rose->('low_battery');
     $self->event($id, 'replbatt', $entry) if $rose->('replace_battery');
+
+    # data from before the last communication loss says nothing here
+    return if !$prev->{ok};
+    $self->event($id, 'lowvolt', $entry) if $rose->('boost');
+    $self->event($id, 'highvolt', $entry) if $rose->('trim');
+    $self->event($id, 'voltok', $entry)
+        if ($prev->{boost} || $prev->{trim}) && !$entry->{boost} && !$entry->{trim};
+    $self->event($id, 'overload', $entry) if $rose->('overload');
+    $self->event($id, 'overloadok', $entry) if $prev->{overload} && !$entry->{overload};
 
     return;
 }

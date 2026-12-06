@@ -26,6 +26,22 @@ Ext.define('pve-ups-rrd', {
     ],
 });
 
+Ext.define('pve-ups-event', {
+    extend: 'Ext.data.Model',
+    fields: [
+        'ups',
+        'event',
+        'severity',
+        'message',
+        'details',
+        'status',
+        'charge',
+        'runtime',
+        'input_voltage',
+        { type: 'date', dateFormat: 'timestamp', name: 'time' },
+    ],
+});
+
 // name of the setup task in the task log
 if (Proxmox.Utils.override_task_descriptions) {
     Proxmox.Utils.override_task_descriptions({
@@ -198,6 +214,8 @@ Ext.define('PVE.node.UPSSettingsPanel', {
             ['online', gettext('Back on mains power')],
             ['lowbatt', gettext('Battery is low')],
             ['replbatt', gettext('Battery needs replacement')],
+            ['voltage', gettext('Input voltage low or high, and back to normal')],
+            ['overload', gettext('UPS overloaded, and no longer overloaded')],
             ['commlost', gettext('Communication with the UPS lost')],
             ['commok', gettext('Communication restored')],
             ['shutdown', gettext('Node shutdown started (or would start, in a dry run)')],
@@ -1023,6 +1041,125 @@ Ext.define('PVE.node.UPSManage', {
     },
 });
 
+Ext.define('PVE.node.UPSEvents', {
+    extend: 'Ext.grid.Panel',
+    alias: 'widget.pveNodeUPSEvents',
+
+    title: gettext('Events'),
+    emptyText: gettext('No events recorded yet.'),
+    height: 300,
+    disableSelection: true,
+    viewConfig: { enableTextSelection: true },
+
+    statics: {
+        severityIcons: {
+            info: 'fa fa-fw fa-info-circle',
+            warning: 'fa fa-fw fa-exclamation-triangle warning',
+            error: 'fa fa-fw fa-times-circle critical',
+        },
+    },
+
+    eventsUrl: function (ups) {
+        return (
+            '/api2/json/nodes/' +
+            this.nodename +
+            '/ups/events?ups=' +
+            encodeURIComponent(ups) +
+            '&limit=200'
+        );
+    },
+
+    setUPS: function (ups) {
+        let me = this;
+        if (me.ups === ups) {
+            return;
+        }
+        me.ups = ups;
+        me.getStore().getProxy().setUrl(me.eventsUrl(ups));
+        me.getStore().removeAll();
+        me.reload();
+    },
+
+    reload: function () {
+        let me = this;
+        if (me.ups && !me.getStore().isLoading()) {
+            me.getStore().load();
+        }
+    },
+
+    initComponent: function () {
+        let me = this;
+
+        Ext.apply(me, {
+            store: {
+                model: 'pve-ups-event',
+                sorters: [{ property: 'time', direction: 'DESC' }],
+                proxy: { type: 'proxmox', url: me.eventsUrl(me.ups || '') },
+            },
+            columns: [
+                {
+                    header: gettext('Time'),
+                    dataIndex: 'time',
+                    width: 160,
+                    renderer: (value) => Ext.Date.format(value, 'Y-m-d H:i:s'),
+                },
+                {
+                    header: gettext('Severity'),
+                    dataIndex: 'severity',
+                    width: 100,
+                    renderer: function (value) {
+                        let icon = PVE.node.UPSEvents.severityIcons[value] || '';
+                        return '<i class="' + icon + '"></i> ' + Ext.htmlEncode(value || '');
+                    },
+                },
+                {
+                    header: gettext('Event'),
+                    dataIndex: 'message',
+                    flex: 1,
+                    renderer: function (value, meta, rec) {
+                        let text = Ext.htmlEncode(value || rec.get('event'));
+                        let details = rec.get('details');
+                        if (details) {
+                            text += ': ' + Ext.htmlEncode(details);
+                        }
+                        return text;
+                    },
+                },
+                {
+                    header: gettext('Status'),
+                    dataIndex: 'status',
+                    width: 110,
+                    renderer: Ext.htmlEncode,
+                },
+                {
+                    header: gettext('Charge'),
+                    dataIndex: 'charge',
+                    width: 80,
+                    renderer: (value) => (Ext.isNumeric(value) ? value + ' %' : ''),
+                },
+                {
+                    header: gettext('Runtime'),
+                    dataIndex: 'runtime',
+                    width: 80,
+                    renderer: (value) => (Ext.isNumeric(value) ? Math.round(value / 60) + ' min' : ''),
+                },
+                {
+                    header: gettext('Input'),
+                    dataIndex: 'input_voltage',
+                    width: 80,
+                    renderer: (value) => (Ext.isNumeric(value) ? value + ' V' : ''),
+                },
+            ],
+        });
+
+        me.callParent();
+
+        if (me.ups) {
+            me.reload();
+        }
+    },
+});
+
 Ext.define('PVE.node.UPS', {
     extend: 'Ext.panel.Panel',
     alias: 'widget.pveNodeUPS',
@@ -1061,7 +1198,16 @@ Ext.define('PVE.node.UPS', {
             model: 'pve-ups-rrd',
         });
 
-        let items = [{ xtype: 'pveNodeUPSStatus', itemId: 'status', minHeight: 0 }];
+        let items = [
+            { xtype: 'pveNodeUPSStatus', itemId: 'status', minHeight: 0 },
+            {
+                xtype: 'pveNodeUPSEvents',
+                itemId: 'events',
+                minHeight: 0,
+                nodename: me.nodename,
+                ups: ups,
+            },
+        ];
         me.charts.forEach(function (def) {
             items.push({
                 xtype: 'proxmoxRRDChart',
@@ -1090,6 +1236,9 @@ Ext.define('PVE.node.UPS', {
             me.rrdstore.rrdurl = me.rrdUrl(ups);
             me.rrdstore.setRRDUrl();
             me.rrdstore.load();
+        }
+        if (me.down('#events')) {
+            me.down('#events').setUPS(ups);
         }
         me.refreshStatus();
     },
@@ -1138,6 +1287,7 @@ Ext.define('PVE.node.UPS', {
         me.down('#message').setVisible(false);
         me.down('#content').setVisible(true);
         me.down('#status').updateStatus(rec.data);
+        me.down('#events').reload();
     },
 
     updateColumns: function () {
@@ -1148,7 +1298,7 @@ Ext.define('PVE.node.UPS', {
         }
         let columnWidth = me.getWidth() >= 1400 ? 0.5 : 1;
         content.items.each(function (item) {
-            item.columnWidth = item.itemId === 'status' ? 1 : columnWidth;
+            item.columnWidth = item.itemId === 'status' || item.itemId === 'events' ? 1 : columnWidth;
         });
         content.updateLayout();
     },

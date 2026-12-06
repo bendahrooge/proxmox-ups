@@ -17,6 +17,7 @@ use PVE::RPCEnvironment;
 use PVE::Tools;
 
 use PVE::UPS::Config;
+use PVE::UPS::EventLog;
 use PVE::UPS::NUTClient;
 use PVE::UPS::Notify;
 use PVE::UPS::RRD;
@@ -26,6 +27,7 @@ use base qw(PVE::RESTHandler);
 
 my $state_path = '/run/pve-ups/status.json';
 my $rrd_dir = '/var/lib/pve-ups/rrd';
+my $event_log = '/var/lib/pve-ups/events.log';
 
 my $ups_id_schema = {
     description => "The UPS identifier from ups.cfg.",
@@ -199,6 +201,69 @@ __PACKAGE__->register_method({
         $get_ups->($id);
 
         return PVE::UPS::RRD::fetch("$rrd_dir/$id.rrd", $param->{timeframe}, $param->{cf});
+    },
+});
+
+__PACKAGE__->register_method({
+    name => 'events',
+    path => 'events',
+    method => 'GET',
+    description => "List the UPS events this node has seen (power loss, low battery,"
+        . " communication loss, ...), newest first.",
+    permissions => {
+        check => ['perm', '/nodes/{node}', ['Sys.Audit']],
+    },
+    protected => 1,
+    proxyto => 'node',
+    parameters => {
+        additionalProperties => 0,
+        properties => {
+            node => get_standard_option('pve-node'),
+            ups => {
+                %$ups_id_schema,
+                description => "Only list the events of this UPS.",
+                optional => 1,
+            },
+            limit => {
+                description => "Return at most this many events.",
+                type => 'integer',
+                minimum => 1,
+                maximum => $PVE::UPS::EventLog::MAX_ENTRIES,
+                default => 200,
+                optional => 1,
+            },
+            since => {
+                description => "Only list events at or after this time (UNIX epoch).",
+                type => 'integer',
+                minimum => 0,
+                optional => 1,
+            },
+        },
+    },
+    returns => {
+        type => 'array',
+        items => {
+            type => 'object',
+            properties => {
+                time => { type => 'integer', description => "When it happened (UNIX epoch)." },
+                ups => $ups_id_schema,
+                event => { type => 'string' },
+                severity => { type => 'string', enum => ['info', 'warning', 'error'] },
+                message => { type => 'string' },
+                details => { type => 'string', optional => 1 },
+            },
+            additionalProperties => 1,
+        },
+    },
+    code => sub {
+        my ($param) = @_;
+
+        return PVE::UPS::EventLog::list(
+            $event_log,
+            ups => $param->{ups},
+            limit => $param->{limit} // 200,
+            since => $param->{since},
+        );
     },
 });
 

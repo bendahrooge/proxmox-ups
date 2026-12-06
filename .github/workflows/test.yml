@@ -1,0 +1,30 @@
+# Runs the tests on every push to main and on every pull request.
+# (Releases run them too, in release.yml, before building the package.)
+
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential debhelper dpkg-dev perl git ca-certificates
+
+      - uses: actions/checkout@v7
+
+      - name: Test
+        run: make test
+
+      - name: Build package
+        run: make deb
