@@ -5,6 +5,8 @@ so it works with any UPS that NUT supports.
 
 ![The UPS panel in the node view of the Proxmox VE web interface](docs/ups-panel.png)
 
+Demo URL: [https://ups-pve-demo.ben.technology](https://ups-pve-demo.ben.technology/#v1:0:=node%2Fups-demo:4:=ups::::::)
+
 ## Features
 
 - A **UPS** tab on each node showing live status and history graphs
