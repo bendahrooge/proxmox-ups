@@ -1056,7 +1056,8 @@ Ext.define('PVE.node.UPSEvents', {
     // grows with the rows, then scrolls
     maxHeight: 300,
     disableSelection: true,
-    viewConfig: { enableTextSelection: true },
+    // reloads with every status refresh: no "Loading..." mask each time
+    viewConfig: { enableTextSelection: true, loadMask: false },
 
     statics: {
         severityIcons: {
@@ -1189,11 +1190,38 @@ Ext.define('PVE.node.UPS', {
         );
     },
 
+    // how long the status may go without a successful refresh before the
+    // panel says so; also the timeout of each status request
+    refreshTimeout: 10000,
+
     showMessage: function (html) {
         let me = this;
+        me.down('#refreshError').setVisible(false);
         me.down('#message').update(html);
         me.down('#message').setVisible(true);
         me.down('#content').setVisible(false);
+    },
+
+    // A failed refresh keeps the last data on screen. Only once nothing has
+    // refreshed for refreshTimeout does a line above the data say so; with
+    // no data shown yet, the error replaces the panel content.
+    onRefreshFailed: function (msg) {
+        let me = this;
+        let text = gettext('Error') + ': ' + Ext.htmlEncode(msg || gettext('unknown'));
+        if (!me.lastRefresh || !me.down('#content').isVisible()) {
+            me.showMessage(text);
+            return;
+        }
+        if (Date.now() - me.lastRefresh < me.refreshTimeout) {
+            return;
+        }
+        me.down('#refreshError').update(
+            '<i class="fa fa-fw fa-exclamation-triangle warning"></i> ' +
+                gettext('Could not refresh the UPS status, showing the last data') +
+                ' (' + Ext.Date.format(new Date(me.lastRefresh), 'H:i:s') + '). ' +
+                text,
+        );
+        me.down('#refreshError').setVisible(true);
     },
 
     // builds the status panel and charts once the first UPS is known
@@ -1329,6 +1357,7 @@ Ext.define('PVE.node.UPS', {
             proxy: {
                 type: 'proxmox',
                 url: '/api2/json/nodes/' + me.nodename + '/ups',
+                timeout: me.refreshTimeout,
             },
         });
 
@@ -1418,6 +1447,12 @@ Ext.define('PVE.node.UPS', {
                     hidden: true,
                 },
                 {
+                    xtype: 'component',
+                    itemId: 'refreshError',
+                    padding: '5 10',
+                    hidden: true,
+                },
+                {
                     xtype: 'container',
                     itemId: 'content',
                     layout: 'column',
@@ -1463,11 +1498,11 @@ Ext.define('PVE.node.UPS', {
                 if (msg && msg.statusText) {
                     msg = msg.statusText;
                 }
-                me.showMessage(
-                    gettext('Error') + ': ' + Ext.htmlEncode(msg || gettext('unknown')),
-                );
+                me.onRefreshFailed(msg);
                 return;
             }
+            me.lastRefresh = Date.now();
+            me.down('#refreshError').setVisible(false);
             me.refreshStatus();
         });
     },
